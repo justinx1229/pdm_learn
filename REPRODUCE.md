@@ -258,9 +258,9 @@ uv run python scripts/simulation/run_benchmarks.py
 uv run python scripts/simulation/plot_benchmarks.py
 ```
 
-To explore smoother PDM maps, pass `--pdm-sigma 0.6` to `make_features.py`.
-The bandwidth must be finite and positive; the default remains `0.1`.
-For `reproduce.py`, set `simulation.pdm_sigma` in the workflow JSON.
+Set the bandwidth with `--pdm-sigma` in `make_features.py` (default `0.6`).
+For `reproduce.py`, set `simulation.pdm_sigma` in the workflow JSON (default `0.1`).
+The bandwidth must be finite and positive.
 The chosen bandwidth is saved in `simulation_manifest.json` and affects only
 PDM features. Use separate output directories for bandwidth comparisons, and
 validate a chosen bandwidth on independent simulation seeds before reporting gains.
@@ -324,6 +324,34 @@ positive/control ratio. Metric and precision axes adapt to observed values;
 PR curves include the conventional `(recall=0, precision=1)` endpoint; AP is unchanged.
 These experiments use realizations of the four seed patterns, not unseen pattern
 families. Assay ablation is not part of the simulation workflow.
+
+### Compare PDM grid sizes
+
+Use `--pdm-bins` to choose a square grid or compare several in one run:
+
+```bash
+uv run python scripts/simulation/make_features.py --pdm-bins 7 10 5
+uv run python scripts/simulation/run_benchmarks.py
+uv run python scripts/simulation/plot_benchmarks.py
+```
+
+For one size, use `--pdm-bins 10` for a 10×10 map; the default is 7×7.
+Widths must be integers of at least 2. Combine with `--epsilon-std 0.5 1 2 3`
+to evaluate every grid at every noise level. The same observations, clipping
+range (−2 to 2), and bandwidth are used for every grid; scalar features are
+generated and evaluated once per noise level. Complete rows, folds, and ranking
+seeds are matched across all grids and methods.
+
+Benchmarks load grid sizes from the manifest and record them in `pdm_bins`.
+Plot legends identify the grid size.
+
+With the default feature budgets, a model may use only part of a grid. Use
+`run_benchmarks.py --features-left 100` to compare full maps up to 10×10.
+The CSVs report how many cells each model uses. The log offset is the
+reciprocal of the number of cells.
+
+The reproduction entry point accepts `--pdm-bins 7 10 5`, or set
+`simulation.pdm_bins` to a number or list in the workflow JSON.
 
 ### Compare noise levels
 

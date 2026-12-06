@@ -67,11 +67,13 @@ class ReproductionScriptTests(unittest.TestCase):
 
     def test_simulation_forwards_noise_sweep_from_cli(self) -> None:
         script = _reproduction_script()
-        argv = ["reproduce.py", "simulation", "--epsilon-std", "0.5", "1", "2"]
+        argv = ["reproduce.py", "simulation", "--epsilon-std", "0.5", "1", "2",
+                "--pdm-bins", "7", "10", "5"]
         with patch.object(sys, "argv", argv), patch.object(script, "run_simulation") as run:
             script.main()
         settings = run.call_args.args[1]
         self.assertEqual(settings["epsilon_std"], [0.5, 1.0, 2.0])
+        self.assertEqual(settings["pdm_bins"], [7, 10, 5])
         self.assertEqual(settings["model"], "xgboost")
         settings["pdm_sigma"] = 0.6
         with patch.object(script, "_run") as execute:
@@ -80,6 +82,8 @@ class ReproductionScriptTests(unittest.TestCase):
         index = command.index("--epsilon-std")
         self.assertEqual(command[index + 1:index + 4], ["0.5", "1.0", "2.0"])
         self.assertEqual(command[command.index("--pdm-sigma") + 1], "0.6")
+        index = command.index("--pdm-bins")
+        self.assertEqual(command[index + 1:index + 4], ["7", "10", "5"])
         benchmark = execute.call_args_list[1].args[0]
         self.assertEqual(benchmark[benchmark.index("--model") + 1], "xgboost")
         self.assertEqual(benchmark[benchmark.index("--loocv-trials") + 1], "25")

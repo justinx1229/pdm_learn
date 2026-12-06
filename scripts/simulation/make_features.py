@@ -29,7 +29,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epsilon-std", type=float, nargs="+", default=[2.0],
                         help="One or more noise standard deviations.")
     parser.add_argument("--pdm-sigma", type=float, default=0.6,
-                        help="PDM kernel bandwidth in standardized units (default: 0.1).")
+                        help="PDM kernel bandwidth in standardized units (default: 0.6).")
+    parser.add_argument("--pdm-bins", type=int, nargs="+", default=[7],
+                        help="Grid widths, e.g. 7 10 5 for 7x7, 10x10, and 5x5 maps.")
     parser.add_argument(
         "--positive-repeats",
         type=int,
@@ -47,7 +49,6 @@ def _scalar_features(
     *,
     repeats: int,
     noise_scale: float,
-    centers: np.ndarray,
     prefix: str,
 ) -> None:
     metrics = {
@@ -62,7 +63,6 @@ def _scalar_features(
             metric,
             repeats=repeats,
             noise_scale=noise_scale,
-            centers=centers,
             column_name=name,
             simulated_pairs=simulated_pairs,
         ).to_csv(prefix / f"{name}.csv", index=False)
@@ -71,11 +71,13 @@ def _scalar_features(
 def make_features(args, epsilon, output_dir):
     output_dir.mkdir(parents=True, exist_ok=True)
     seed_pairs = build_positive_base()
+    # Only the endpoints are used for clipping, regardless of grid resolution.
+    clip_bounds = (-2, 2)
     positive = collect_simulated_pairs(
         seed_pairs,
         repeats=args.positive_repeats,
         noise_scale=epsilon,
-        centers=np.linspace(-2, 2, 7),
+        centers=clip_bounds,
         rng=np.random.default_rng(args.seed),
     )
     negative = collect_simulated_pairs(
@@ -83,10 +85,9 @@ def make_features(args, epsilon, output_dir):
         repeats=args.positive_repeats * args.negative_repeats,
         noise_scale=epsilon,
         shuffle_y=True,
-        centers=np.linspace(-2, 2, 7),
+        centers=clip_bounds,
         rng=np.random.default_rng(args.seed + 1),
     )
-    centers = np.linspace(-2, 2, 7)
 
     collections = (
         ("positive", positive, args.positive_repeats),
@@ -95,20 +96,21 @@ def make_features(args, epsilon, output_dir):
     for label, pairs, repeats in collections:
         directory = output_dir / label
         directory.mkdir(exist_ok=True)
-        build_density_dataset(
-            seed_pairs,
-            centers=centers,
-            repeats=repeats,
-            noise_scale=epsilon,
-            sigma=args.pdm_sigma,
-            simulated_pairs=pairs,
-        ).to_csv(directory / "pdm.csv", index=False)
+        for bins in args.pdm_bins:
+            filename = f"pdm_{bins}.csv" if len(args.pdm_bins) > 1 else "pdm.csv"
+            build_density_dataset(
+                seed_pairs,
+                centers=np.linspace(*clip_bounds, bins),
+                repeats=repeats,
+                noise_scale=epsilon,
+                sigma=args.pdm_sigma,
+                simulated_pairs=pairs,
+            ).to_csv(directory / filename, index=False)
         _scalar_features(
             seed_pairs,
             pairs,
             repeats=repeats,
             noise_scale=epsilon,
-            centers=centers,
             prefix=directory,
         )
     print(f"simulation features (epsilon std={epsilon:g}): {output_dir}", flush=True)
@@ -120,6 +122,9 @@ def main() -> None:
         raise ValueError("positive_repeats and negative_repeats must be positive integers.")
     if not np.isfinite(args.pdm_sigma) or args.pdm_sigma <= 0:
         raise ValueError("pdm-sigma must be finite and positive.")
+    args.pdm_bins = sorted(set(args.pdm_bins))
+    if any(bins < 2 for bins in args.pdm_bins):
+        raise ValueError("pdm-bins values must be integers of at least 2.")
     epsilons = sorted(set(args.epsilon_std))
     if any(not np.isfinite(value) or value < 0 for value in epsilons):
         raise ValueError("epsilon-std values must be finite and non-negative.")
@@ -128,6 +133,7 @@ def main() -> None:
         # Reuse random draws and permutations across noise levels for a paired comparison.
         make_features(args, epsilon, directory)
     manifest = {"epsilon_stds": epsilons, "seed": args.seed, "pdm_sigma": args.pdm_sigma,
+                "pdm_bins": args.pdm_bins,
                 "positive_repeats": args.positive_repeats,
                 "negative_repeats": args.negative_repeats}
     (args.output_dir / "simulation_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

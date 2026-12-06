@@ -274,7 +274,8 @@ def test_simulation_noise_sweep_keeps_levels_separate_and_folds_matched(tmp_path
 def test_simulation_bandwidth_changes_only_pdm_features(tmp_path):
     baseline, smooth = tmp_path / "baseline", tmp_path / "smooth"
     generation = ("--positive-repeats", 1, "--negative-repeats", 1)
-    run_simulation_script("make_features.py", "--output-dir", baseline, *generation)
+    run_simulation_script("make_features.py", "--output-dir", baseline,
+                          "--pdm-sigma", 0.1, *generation)
     run_simulation_script("make_features.py", "--output-dir", smooth,
                           "--pdm-sigma", 0.6, *generation)
     for directory, sigma in ((baseline, 0.1), (smooth, 0.6)):
@@ -297,14 +298,78 @@ def test_simulation_bandwidth_changes_only_pdm_features(tmp_path):
 @pytest.mark.parametrize("flag, value, message", [
     *(('--epsilon-std', value, 'finite and non-negative') for value in ('-1', 'nan', 'inf')),
     *(('--pdm-sigma', value, 'finite and positive') for value in ('0', '-1', 'nan', 'inf')),
+    *(('--pdm-bins', value, 'integers of at least 2') for value in ('0', '1', '-1')),
 ])
-def test_simulation_rejects_invalid_noise_or_bandwidth(tmp_path, flag, value, message):
+def test_simulation_rejects_invalid_generation_settings(tmp_path, flag, value, message):
     output = tmp_path / "features"
     result = run_simulation_script("make_features.py", "--output-dir", output,
                                    flag, value, check=False)
     assert result.returncode != 0
     assert message in result.stderr
     assert not output.exists()
+
+
+def test_simulation_grid_sweep_matches_single_grids_and_keeps_comparisons_separate(tmp_path):
+    features, results = tmp_path / "features", tmp_path / "results"
+    generation = ("--positive-repeats", 1, "--negative-repeats", 3, "--seed", 7)
+    run_simulation_script("make_features.py", "--output-dir", features,
+                          "--pdm-bins", 7, 10, 5, 7, "--epsilon-std", 0.5, 2, *generation)
+    manifest = json.loads((features / "simulation_manifest.json").read_text())
+    assert manifest["pdm_bins"] == [5, 7, 10]
+    single = tmp_path / "single"
+    run_simulation_script("make_features.py", "--output-dir", single,
+                          "--pdm-bins", 10, "--epsilon-std", 2, *generation)
+    for path in single.glob("*/*.csv"):
+        name = "pdm_10.csv" if path.name == "pdm.csv" else path.name
+        swept = features / "epsilon_2.0" / path.parent.name / name
+        assert path.read_bytes() == swept.read_bytes()
+
+    # An incomplete row in one grid must be excluded from every comparison.
+    path = features / "epsilon_0.5/positive/pdm_5.csv"
+    incomplete = pd.read_csv(path)
+    incomplete.iloc[0, 0] = np.nan
+    incomplete.to_csv(path, index=False)
+    run_simulation_script("run_benchmarks.py", "--feature-dir", features,
+                          "--results-dir", results, "--methods", "pdm", "pearson",
+                          "--model", "logistic_regression", "--n-splits", 2,
+                          "--loocv-trials", 15, "--models",
+                          "logistic_regression", "gradient_boosting")
+    for prefix, group, count in (("", "method", 8), ("model_", "model", 12)):
+        summary = pd.read_csv(results / f"simulation_{prefix}benchmarks.csv")
+        predicted = pd.read_csv(results / f"simulation_{prefix}cv_predictions.csv")
+        keys = ["epsilon_std", group, "pdm_bins"]
+        assert len(summary) == count
+        assert not summary.duplicated(keys).any()
+        assert not predicted.duplicated([*keys, "entity"]).any()
+        assert predicted.groupby("entity").fold.nunique().eq(1).all()
+        assert "positive_0" not in set(predicted.entity)
+        assert predicted.groupby(keys, dropna=False).size().eq(15).all()
+        pdm = summary.loc[summary.method == "PDM"]
+        assert set(pdm.pdm_bins) == {5, 7, 10}
+        np.testing.assert_array_equal(pdm.feature_columns, pdm.pdm_bins**2)
+        np.testing.assert_array_equal(pdm.pr_n_features, pdm.feature_columns.clip(upper=48))
+        for suffix in ("pr_curve", "loocv_curve", "loocv_held_out_ranks"):
+            saved = pd.read_csv(results / f"simulation_{prefix}{suffix}.csv")
+            assert len(saved[keys].drop_duplicates()) == count
+
+    # Check actual plotted series, not just file creation: no grids may be merged.
+    path = Path(__file__).resolve().parents[1] / "scripts/simulation/plot_benchmarks.py"
+    spec = spec_from_file_location("simulation_plot", path)
+    plot = module_from_spec(spec)
+    spec.loader.exec_module(plot)
+    for prefix, group, expected in (("", "method", 4), ("model_", "model", 6)):
+        curve = pd.read_csv(results / f"simulation_{prefix}pr_curve.csv")
+        figure, axis = plot.plt.subplots()
+        try:
+            plot._draw_curve(curve.loc[curve.epsilon_std == 0.5], axis,
+                             kind="pr", group=group, show_metrics=False)
+            labels = [line.get_label() for line in axis.lines[:-1]]
+            assert len(labels) == len(set(labels)) == expected
+            assert all(any(f"{bins}×{bins}" in label for label in labels) for bins in (5, 7, 10))
+        finally:
+            plot.plt.close(figure)
+    run_simulation_script("plot_benchmarks.py", "--results-dir", results)
+    assert len(list((results / "figures").glob("*.png"))) == 8
 
 
 if __name__ == "__main__":

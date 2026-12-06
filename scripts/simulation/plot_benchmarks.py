@@ -74,23 +74,34 @@ def save_patterns(epsilon, seed, output_path):
     _save(figure, output_path)
 
 
+def _comparison_labels(table, group):
+    """Keep different PDM grids separate, including in classifier comparisons."""
+    labels = table[group].map(lambda name: NAMES.get(name, name))
+    if "pdm_bins" in table:
+        labels = labels + table.pdm_bins.map(
+            lambda bins: f" ({int(bins)}×{int(bins)})" if pd.notna(bins) else ""
+        )
+    return table.assign(_label=labels)
+
+
 def save_summary(table, output_path, *, group="method"):
+    table = _comparison_labels(table, group)
     metrics = ("loocv_area", "average_precision")
     if table.empty or not np.isfinite(table[list(metrics)].to_numpy()).all():
         raise ValueError("Simulation summaries require nonempty, finite metrics.")
     sweep = "epsilon_std" in table and table.epsilon_std.nunique() > 1
     figure, axes = plt.subplots(1, 2, figsize=(8, 4.6 if sweep else 4), layout="constrained")
-    labels = [NAMES.get(name, name) for name in table[group]]
+    labels = table._label.tolist()
     for axis, metric, label in zip(
         axes, metrics, ("Normalized LOOCV recovery area", "Average precision (stratified CV)"),
         strict=True,
     ):
         if sweep:
-            for index, (name, rows) in enumerate(table.groupby(group, sort=False)):
+            for index, (name, rows) in enumerate(table.groupby("_label", sort=False)):
                 rows = rows.sort_values("epsilon_std")
                 axis.plot(rows.epsilon_std, rows[metric], marker="o", linewidth=2,
-                          color=COLORS.get(name), linestyle=LINESTYLES[index % len(LINESTYLES)],
-                          label=NAMES.get(name, name))
+                          color=COLORS.get(rows[group].iloc[0]),
+                          linestyle=LINESTYLES[index % len(LINESTYLES)], label=name)
             axis.set(xlabel="Noise standard deviation (ε std)", ylabel=label,
                      xticks=sorted(table.epsilon_std.unique()),
                      ylim=_score_limits(table[metric], start_at_zero=metric == "average_precision"))
@@ -116,10 +127,10 @@ def save_summary(table, output_path, *, group="method"):
 
 
 def _draw_curve(table, axis, *, kind, group, show_metrics):
-    for index, (name, curve) in enumerate(table.groupby(group, sort=False)):
-        options = {"color": COLORS.get(name), "linewidth": 2,
+    table = _comparison_labels(table, group)
+    for index, (label, curve) in enumerate(table.groupby("_label", sort=False)):
+        options = {"color": COLORS.get(curve[group].iloc[0]), "linewidth": 2,
                    "linestyle": LINESTYLES[index % len(LINESTYLES)]}
-        label = NAMES.get(name, name)
         if kind == "pr":
             if show_metrics:
                 label += f" (AP = {curve.average_precision.iloc[0]:.3f})"

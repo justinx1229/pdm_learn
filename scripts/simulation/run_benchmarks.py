@@ -72,7 +72,8 @@ def write_results(results, output_dir, prefix):
     """Save PR predictions and LOOCV ranks with their curves and summary metrics."""
     summaries, predictions, pr_curves, recovery_curves, held_out_ranks = [], [], [], [], []
     for summary, predicted, curve, ranks in results:
-        columns = [column for column in ("method", "model", "epsilon_std") if column in summary]
+        columns = [column for column in ("method", "model", "epsilon_std", "pdm_bins")
+                   if column in summary]
         metadata = summary.iloc[0][columns].to_dict()
         precision, recall, thresholds = precision_recall_curve(predicted.target, predicted.score)
         pr_curves.append(pd.DataFrame({
@@ -97,11 +98,21 @@ def main() -> None:
     args = parse_args()
     pr_features = 48 if args.features_left is None else args.features_left
     methods = list(dict.fromkeys(args.methods))
-    needed = list(dict.fromkeys([*methods, *(["pdm"] if args.models else [])]))
     manifest_path = args.feature_dir / "simulation_manifest.json"
-    epsilons = (
-        json.loads(manifest_path.read_text())["epsilon_stds"] if manifest_path.exists() else [None]
-    )
+    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    epsilons = manifest.get("epsilon_stds", [None])
+    sizes = manifest.get("pdm_bins", [7])
+    # Scalar features are shared; each PDM size is a separate representation.
+    pdm_tables = {"pdm": sizes[0]} if len(sizes) == 1 else {
+        f"pdm_{bins}": bins for bins in sizes
+    }
+    comparisons = {"": [(key, args.model) for method in methods
+                        for key in (pdm_tables if method == "pdm" else [method])]}
+    if args.models:
+        comparisons["model_"] = [(key, model) for model in dict.fromkeys(args.models)
+                                 for key in pdm_tables]
+    needed = list(dict.fromkeys(key for settings in comparisons.values() for key, _ in settings))
+    first_method = needed[0]
     datasets = []
     for epsilon in epsilons:
         directory = args.feature_dir
@@ -109,16 +120,13 @@ def main() -> None:
             directory = directory / f"epsilon_{epsilon}"
         tables, labels = load_tables(directory, needed)
         datasets.append((epsilon, tables, labels))
-    # Retain identical rows and fold assignments across methods AND noise levels.
-    shared_ids = set.intersection(*(set(tables[needed[0]].simulation_id)
+    # Retain identical rows and folds across methods, grid sizes, and noise levels.
+    shared_ids = set.intersection(*(set(tables[first_method].simulation_id)
                                     for _, tables, _ in datasets))
-    ids = [value for value in datasets[0][1][needed[0]].simulation_id if value in shared_ids]
+    ids = [value for value in datasets[0][1][first_method].simulation_id if value in shared_ids]
     if not ids:
         raise ValueError("No complete simulation rows are shared across noise levels.")
     print(f"Shared simulation rows per noise level: {len(ids)}", flush=True)
-    comparisons = {"": [(method, args.model) for method in methods]}
-    if args.models:
-        comparisons["model_"] = [("pdm", model) for model in dict.fromkeys(args.models)]
     results = {prefix: [] for prefix in comparisons}
     for epsilon, tables, labels in datasets:
         tables = {name: table.set_index("simulation_id").loc[ids].reset_index()
@@ -128,38 +136,44 @@ def main() -> None:
                           if args.features_left is None else args.features_left)
         cache = {}
         for prefix, settings in comparisons.items():
-            for method, model in settings:
-                if (method, model) not in cache:
-                    print(f"Evaluating epsilon={epsilon}: {method} / {model}", flush=True)
+            for key, model in settings:
+                if (key, model) not in cache:
+                    table = tables[key]
+                    bins = pdm_tables.get(key)
+                    is_pdm = bins is not None
+                    cells = table.shape[1] - 1
+                    pr_count = min(pr_features, cells) if is_pdm else None
+                    loocv_count = min(loocv_features, cells) if is_pdm else None
+                    print(f"Evaluating epsilon={epsilon}: {key} / {model}", flush=True)
                     summary, predicted = evaluate_labeled_features(
-                        tables[method], labels, model=model, n_splits=args.n_splits,
+                        table, labels, model=model, n_splits=args.n_splits,
                         negative_labels=set(ids) - labels,
-                        feature_selection=method == "pdm",
-                        n_features=pr_features if method == "pdm" else None,
+                        feature_selection=is_pdm,
+                        n_features=pr_count,
                         random_state=args.random_state, return_predictions=True,
                     )
                     curve, ranks = loocv_rank_recovery(
-                        tables[method], labels, model=model, trials=args.loocv_trials,
-                        feature_selection=method == "pdm",
-                        n_features=loocv_features if method == "pdm" else None,
+                        table, labels, model=model, trials=args.loocv_trials,
+                        feature_selection=is_pdm,
+                        n_features=loocv_count,
                         random_state=args.random_state, progress=True,
                     )
                     summary = summary.drop(columns="roc_auc").assign(
                         loocv_area=curve.loocv_area.iloc[0]
                     )
-                    metadata = {"method": method.upper(), "model": model,
+                    metadata = {"method": "PDM" if is_pdm else key.upper(),
+                                "model": model, "pdm_bins": bins,
                                 "random_state": args.random_state,
                                 "n_splits": predicted.fold.nunique(),
                                 "loocv_trials": args.loocv_trials,
-                                "pr_n_features": pr_features if method == "pdm" else None,
-                                "n_features": loocv_features if method == "pdm" else None}
+                                "pr_n_features": pr_count, "n_features": loocv_count}
                     if epsilon is not None:
                         metadata["epsilon_std"] = epsilon
-                    cache[method, model] = (
+                    cache[key, model] = (
                         summary.assign(**metadata), predicted.assign(**metadata),
                         curve.assign(**metadata), ranks.assign(**metadata),
                     )
-                results[prefix].append(cache[method, model])
+                results[prefix].append(cache[key, model])
     for prefix, values in results.items():
         write_results(values, args.results_dir, prefix)
 

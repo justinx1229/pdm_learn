@@ -49,6 +49,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "runs")
     parser.add_argument("--epsilon-std", type=float, nargs="+",
                         help="Simulation noise standard deviations (overrides config).")
+    parser.add_argument("--pdm-bins", type=int, nargs="+",
+                        help="Simulation PDM grid widths (overrides config).")
     parser.add_argument(
         "--config",
         type=Path,
@@ -198,6 +200,9 @@ def run_simulation(output_dir: Path, settings: dict[str, object]) -> None:
     epsilons = settings.get("epsilon_std", 2.0)
     if not isinstance(epsilons, list):
         epsilons = [epsilons]
+    sizes = settings.get("pdm_bins", 7)
+    if not isinstance(sizes, list):
+        sizes = [sizes]
     _run(
         [
             sys.executable,
@@ -208,6 +213,8 @@ def run_simulation(output_dir: Path, settings: dict[str, object]) -> None:
             *map(str, epsilons),
             "--pdm-sigma",
             str(settings.get("pdm_sigma", 0.1)),
+            "--pdm-bins",
+            *map(str, sizes),
             "--positive-repeats",
             str(settings["positive_repeats"]),
             "--negative-repeats",
@@ -243,6 +250,8 @@ def main() -> None:
     settings = json.loads(args.config.read_text())
     if args.epsilon_std is not None:
         settings["simulation"]["epsilon_std"] = args.epsilon_std
+    if args.pdm_bins is not None:
+        settings["simulation"]["pdm_bins"] = args.pdm_bins
     matrix_args = tuple(
         value
         for name in ("expression", "copy_number", "shrna", "mutation", "crispr")
