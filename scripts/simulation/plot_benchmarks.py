@@ -116,8 +116,6 @@ def save_summary(table, output_path, *, group="method"):
 
 
 def _draw_curve(table, axis, *, kind, group, show_metrics):
-    if kind == "pr":
-        table = table.loc[table.threshold.notna()]
     for index, (name, curve) in enumerate(table.groupby(group, sort=False)):
         options = {"color": COLORS.get(name), "linewidth": 2,
                    "linestyle": LINESTYLES[index % len(LINESTYLES)]}
@@ -166,16 +164,12 @@ def save_curve(table, output_path, *, kind, group="method"):
     comparison = "PDM classifiers" if group == "model" else "feature methods"
     title = "Precision–recall (stratified CV)" if kind == "pr" else "LOOCV rank recovery"
     figure.suptitle(f"{title} · simulation {comparison}")
-    note = "Conventional (recall=0, precision=1) endpoint omitted."
     if count == 1:
         axes[0, 0].legend(frameon=False, fontsize=9, loc="best")
     else:
         handles, labels = axes[0, 0].get_legend_handles_labels()
         figure.legend(handles, labels, loc="outside lower center",
-                      ncol=3, frameon=False, fontsize=9,
-                      title=note if kind == "pr" else None, title_fontsize=8)
-    if kind == "pr" and count == 1:
-        figure.supxlabel(note, fontsize=8, color="0.4")
+                      ncol=3, frameon=False, fontsize=9)
     _save(figure, output_path)
 
 

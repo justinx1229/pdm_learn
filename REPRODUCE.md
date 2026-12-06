@@ -321,7 +321,7 @@ PR and AP still use pooled supervised out-of-fold scores, saved with simulation
 IDs, targets, and fold IDs; `--n-splits` controls these folds. Shuffled controls
 supply the negative class, and the PR baseline reflects the chosen
 positive/control ratio. Metric and precision axes adapt to observed values;
-the conventional PR `(0, 1)` endpoint is omitted from display, without changing AP.
+PR curves include the conventional `(recall=0, precision=1)` endpoint; AP is unchanged.
 These experiments use realizations of the four seed patterns, not unseen pattern
 families. Assay ablation is not part of the simulation workflow.
 
