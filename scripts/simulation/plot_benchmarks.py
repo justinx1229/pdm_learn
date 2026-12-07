@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.ticker import MaxNLocator
 
+from pdm_learn.features import density_map
 from pdm_learn.simulation import build_positive_base, collect_simulated_pairs
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -37,6 +38,7 @@ NAMES = {
 PALETTE = ("#0072B2", "#E69F00", "#009E73", "#D55E00", "#CC79A7")
 COLORS = dict(zip(NAMES, (*PALETTE, *PALETTE), strict=True))
 LINESTYLES = ("-", "--", "-.", ":", (0, (3, 1, 1, 1)))
+PATTERN_NAMES = ("Linear", "Quadratic", "Sinusoidal", "L-shaped")
 
 
 def _score_limits(values, *, start_at_zero=False):
@@ -56,21 +58,78 @@ def _save(figure, output_path):
         plt.close(figure)
 
 
-def save_patterns(epsilon, seed, output_path):
-    """Show the first realization of each pattern, standardized but not clipped."""
-    pairs = collect_simulated_pairs(
-        build_positive_base(), repeats=1, noise_scale=epsilon, rng=np.random.default_rng(seed)
+def save_patterns(epsilons, seed, output_path):
+    """Compare the first standardized, unclipped realization at each noise level."""
+    seed_pairs = build_positive_base()
+    figure, axes = plt.subplots(
+        len(epsilons), len(PATTERN_NAMES), figsize=(7.6, 1.78 * len(epsilons) + 0.6),
+        sharex=True, sharey=True, squeeze=False, layout="constrained",
     )
-    figure, axes = plt.subplots(2, 2, figsize=(7, 7), layout="constrained")
-    names = ("Linear", "Quadratic", "Sinusoidal", "L-shaped")
-    for axis, (x, y), name in zip(axes.flat, pairs, names, strict=True):
-        axis.scatter(x, y, s=12, color="#1f77b4", alpha=0.8, linewidths=0)
-        axis.set(title=name, xlabel="Standardized X", ylabel="Standardized Y")
-        axis.set_box_aspect(1)
-        axis.grid(False)
-        axis.spines[["top", "right"]].set_visible(True)
-    figure.suptitle(f"Epsilon std: {epsilon:g}", fontsize=16)
-    figure.supxlabel("Before clipping to the PDM grid", fontsize=9, color="0.4")
+    for epsilon, row in zip(epsilons, axes, strict=True):
+        # Reuse the same noise draws across levels, as in feature generation.
+        pairs = collect_simulated_pairs(
+            seed_pairs, repeats=1, noise_scale=epsilon, rng=np.random.default_rng(seed)
+        )
+        for axis, (x, y) in zip(row, pairs, strict=True):
+            axis.scatter(x, y, s=6, color="#14668c", alpha=0.65, linewidths=0)
+            axis.set_aspect("equal", adjustable="box")
+            axis.grid(False)
+            axis.tick_params(axis="both", bottom=True, left=True, length=2.5, labelsize=8)
+            axis.label_outer(remove_inner_ticks=True)
+        row[-1].annotate(
+            rf"$\sigma_\epsilon = {epsilon:g}$", (1, 0.5), xycoords="axes fraction",
+            xytext=(8, 0), textcoords="offset points", va="center", fontsize=10,
+        )
+    for axis, name in zip(axes[0], PATTERN_NAMES, strict=True):
+        axis.set_title(name, fontsize=10, fontweight="bold", pad=6)
+    first = axes[0, 0]
+    limit = max(abs(bound) for bound in (*first.get_xlim(), *first.get_ylim()))
+    first.set(xlim=(-limit, limit), ylim=(-limit, limit))
+    first.xaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
+    first.yaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
+    figure.supxlabel("Standardized X", fontsize=10)
+    figure.supylabel("Standardized Y", fontsize=10)
+    _save(figure, output_path)
+
+
+def save_pattern_pdm(epsilon, seed, bins, sigma, output_path):
+    """Illustrate how the same simulated points become a density map."""
+    centers = np.linspace(-2, 2, bins)
+    pairs = collect_simulated_pairs(
+        build_positive_base(), repeats=1, noise_scale=epsilon, centers=centers,
+        rng=np.random.default_rng(seed),
+    )
+    examples = [(PATTERN_NAMES[i], *pairs[i]) for i in (0, 1, 3)]
+    maps = [density_map(x, y, centers, centers, sigma=sigma) for _, x, y in examples]
+    vmax = max(float(matrix.max()) for matrix in maps)
+    edge = centers[-1] + (centers[1] - centers[0]) / 2
+
+    figure = plt.figure(figsize=(5.9, 5.5), layout="constrained")
+    grid = figure.add_gridspec(len(examples), 3, width_ratios=(1, 0.32, 1))
+    for row, ((name, x, y), matrix) in enumerate(zip(examples, maps, strict=True)):
+        scatter = figure.add_subplot(grid[row, 0])
+        heatmap = figure.add_subplot(grid[row, 2])
+        scatter.scatter(x, y, s=5, color="tab:blue", alpha=0.8, linewidths=0)
+        scatter.set(xlim=(-edge, edge), ylim=(-edge, edge), xticks=[], yticks=[])
+        scatter.set_aspect("equal")
+        scatter.set_ylabel(name, rotation=0, ha="right", va="center", labelpad=9)
+        for spine in scatter.spines.values():
+            spine.set_visible(True)
+        heatmap.imshow(
+            matrix, origin="lower", extent=(-edge, edge, -edge, edge),
+            interpolation="nearest", cmap="hot", vmin=0, vmax=vmax,
+        )
+        heatmap.set_axis_off()
+        if row == 0:
+            scatter.set_title("Scatterplot", fontweight="bold")
+            heatmap.set_title("PDM", fontweight="bold")
+
+    arrow = figure.add_subplot(grid[:, 1])
+    arrow.set_axis_off()
+    arrow.annotate(
+        "", (0.92, 0.5), xytext=(0.08, 0.5), xycoords="axes fraction",
+        arrowprops={"arrowstyle": "simple", "color": "black", "mutation_scale": 36},
+    )
     _save(figure, output_path)
 
 
@@ -150,37 +209,45 @@ def _draw_curve(table, axis, *, kind, group, show_metrics):
                      label=f"Positive prevalence ({prevalence:.3g})")
         axis.set(xlabel="Recall", ylabel="Precision",
                  xlim=(0, 1), ylim=_score_limits(table.precision, start_at_zero=True))
-    else:
-        axis.set(xlabel="Rank threshold (zero-based; lower is better)",
-                 ylabel="Held-out positives recovered",
-                 xlim=(0, table.rank_threshold.max()), ylim=(0, table.positive_rows.max() * 1.02))
-        axis.xaxis.set_major_locator(MaxNLocator(integer=True))
-        axis.yaxis.set_major_locator(MaxNLocator(integer=True))
 
 
 def save_curve(table, output_path, *, kind, group="method"):
+    is_loocv = kind == "loocv"
     levels = (list(table.groupby("epsilon_std", sort=True))
               if "epsilon_std" in table else [(None, table)])
     count = len(levels)
     columns = min(3, int(np.ceil(np.sqrt(count))))
     rows = (count + columns - 1) // columns
     size = (6.4, 4.8) if count == 1 else (4.4 * columns, 3.8 * rows + 0.6)
-    figure, axes = plt.subplots(rows, columns, squeeze=False, layout="constrained", figsize=size)
+    figure, axes = plt.subplots(
+        rows, columns, sharex=is_loocv, sharey=is_loocv, squeeze=False,
+        layout="constrained", figsize=size,
+    )
     for axis, (epsilon, subset) in zip(axes.flat, levels, strict=False):
         _draw_curve(subset, axis, kind=kind, group=group, show_metrics=count == 1)
         if epsilon is not None:
-            axis.set_title(f"ε std = {epsilon:g}")
+            title = rf"$\sigma_\epsilon = {epsilon:g}$" if is_loocv else f"ε std = {epsilon:g}"
+            axis.set_title(title)
     for axis in list(axes.flat)[count:]:
         axis.set_axis_off()
-    comparison = "PDM classifiers" if group == "model" else "feature methods"
-    title = "Precision–recall (stratified CV)" if kind == "pr" else "LOOCV rank recovery"
-    figure.suptitle(f"{title} · simulation {comparison}")
-    if count == 1:
+    if is_loocv:
+        first = axes[0, 0]
+        first.set(xlim=(0, table.rank_threshold.max()), ylim=(0, table.positive_rows.max() * 1.02))
+        first.xaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
+        first.xaxis.set_major_formatter("{x:,.0f}")
+        first.yaxis.set_major_locator(MaxNLocator(nbins=5, integer=True))
+        figure.supxlabel("Rank threshold", fontsize=11)
+        figure.supylabel("Held-out positives recovered", fontsize=11)
+    else:
+        comparison = "PDM classifiers" if group == "model" else "feature methods"
+        figure.suptitle(f"Precision–recall (stratified CV) · simulation {comparison}")
+    if count == 1 and not is_loocv:
         axes[0, 0].legend(frameon=False, fontsize=9, loc="best")
     else:
         handles, labels = axes[0, 0].get_legend_handles_labels()
-        figure.legend(handles, labels, loc="outside lower center",
-                      ncol=3, frameon=False, fontsize=9)
+        location = "outside upper center" if is_loocv else "outside lower center"
+        figure.legend(handles, labels, loc=location,
+                      ncol=2 if count == 1 else 3, frameon=False, fontsize=9)
     _save(figure, output_path)
 
 
@@ -203,10 +270,11 @@ def main() -> None:
     parser.add_argument("--feature-dir", type=Path,
                         help="Manifest directory; defaults to RESULTS_DIR/../features.")
     parser.add_argument("--epsilon-std", type=float, nargs="+",
-                        help="Noise levels for pattern figures; defaults to the manifest levels.")
+                        help="Noise levels for pattern plots (default: the manifest levels).")
     parser.add_argument("--seed", type=int,
                         help="Pattern seed; defaults to the manifest seed, or 42.")
-    parser.add_argument("--plots", nargs="+", choices=("all", "patterns", *PLOTS), default=["all"])
+    parser.add_argument("--plots", nargs="+", choices=("all", "patterns", "pattern-pdm", *PLOTS),
+                        default=["all"])
     args = parser.parse_args()
     if "all" in args.plots and len(args.plots) > 1:
         parser.error("Use 'all' alone or select individual plots.")
@@ -214,27 +282,35 @@ def main() -> None:
         not np.isfinite(value) or value < 0 for value in args.epsilon_std
     ):
         parser.error("epsilon-std values must be finite and non-negative.")
+    if "pattern-pdm" in args.plots and len(set(args.epsilon_std or [])) > 1:
+        parser.error("The pattern-pdm figure takes one --epsilon-std value.")
     output_dir = args.output_dir or args.results_dir / "figures"
     selected = ("patterns", *PLOTS) if args.plots == ["all"] else args.plots
     written = 0
     for name in selected:
-        if name == "patterns":
+        if name in ("patterns", "pattern-pdm"):
             feature_dir = args.feature_dir or args.results_dir.parent / "features"
             manifest_path = feature_dir / "simulation_manifest.json"
             manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
             epsilons = args.epsilon_std or manifest.get("epsilon_stds")
-            if not epsilons:
+            if not epsilons and name == "patterns":
                 message = f"missing {manifest_path}; supply --feature-dir or --epsilon-std"
                 if args.plots != ["all"]:
                     raise ValueError(message)
                 print(f"Skipping patterns: {message}")
                 continue
             seed = args.seed if args.seed is not None else manifest.get("seed", 42)
-            for epsilon in sorted(set(epsilons)):
-                output = output_dir / f"simulation_patterns_epsilon_{epsilon:g}"
-                save_patterns(epsilon, seed, output)
-                print(f"patterns: {output}.png")
-                written += 1
+            if name == "pattern-pdm":
+                sizes = manifest.get("pdm_bins", [7])
+                bins = 7 if 7 in sizes else min(sizes)
+                output = output_dir / "simulation_patterns_pdm"
+                save_pattern_pdm(min(epsilons or [0.5]), seed, bins,
+                                 manifest.get("pdm_sigma", 0.6), output)
+            else:
+                output = output_dir / "simulation_patterns"
+                save_patterns(sorted(set(epsilons)), seed, output)
+            print(f"{name}: {output}.png")
+            written += 1
             continue
         suffix, plot = PLOTS[name]
         source = args.results_dir / f"simulation_{suffix}.csv"

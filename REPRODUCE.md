@@ -290,18 +290,29 @@ selection, and random-seed options remain available. Use `--feature-dir` and
 `--results-dir` for another run; plotting accepts `--results-dir`, `--output-dir`,
 and `--plots patterns summary loocv pr models model-loocv model-pr` (default: all available).
 
-The `patterns` figure shows the four seed associations in a 2×2 scatter layout,
-with one PNG per noise level. It recreates the first positive realization
+The `patterns` figure shows the four associations as columns and the noise levels
+as rows on shared axes. It recreates the first positive realization at each level
 using the seed and noise levels in `RESULTS_DIR/../features/simulation_manifest.json`.
 Points are standardized but shown before clipping to the PDM grid. Use
 `--feature-dir` for another manifest location, or choose noise levels explicitly:
 
 ```bash
-uv run python scripts/simulation/plot_benchmarks.py --plots patterns --epsilon-std 0.5
+uv run python scripts/simulation/plot_benchmarks.py --plots patterns --epsilon-std 0.5 1 2
 ```
 
-This writes `simulation_patterns_epsilon_0.5.png` in the figures directory.
+This writes one `simulation_patterns.png` in the figures directory.
 `--seed` overrides the manifest seed (or the fallback of 42 without a manifest).
+
+For an illustration of scatterplots and their PDMs using the linear, quadratic,
+and L-shaped patterns:
+
+```bash
+uv run python scripts/simulation/plot_benchmarks.py --plots pattern-pdm --epsilon-std 0.5
+```
+
+This writes `simulation_patterns_pdm.png`. The heatmaps show probability per
+cell before the feature log transform, using a shared color scale. The figure
+uses the manifest's bandwidth and prefers a 7×7 grid when available.
 
 Feature CSVs must come from the same generation run: rows correspond by position.
 The benchmark requires matching positive/negative row counts and keeps only rows

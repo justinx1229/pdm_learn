@@ -157,7 +157,7 @@ def test_simulation_exports_matched_predictions_and_plots_without_refitting(tmp_
         f"simulation_{prefix}{suffix}.png" for prefix in ("", "model_")
         for suffix in ("benchmarks", "loocv", "pr")
     } | {
-        "simulation_patterns_epsilon_2.png"
+        "simulation_patterns.png"
     }
     assert all(path.stat().st_size > 0 for path in (results / "figures").iterdir())
 
@@ -266,7 +266,8 @@ def test_simulation_noise_sweep_keeps_levels_separate_and_folds_matched(tmp_path
             assert set(curves.epsilon_std) == {0, 0.5, 2}
     before = {path.name: path.read_bytes() for path in results.iterdir()}
     run_simulation_script("plot_benchmarks.py", "--results-dir", results)
-    assert len(list((results / "figures").glob("*.png"))) == 9
+    assert len(list((results / "figures").glob("*.png"))) == 7
+    assert (results / "figures/simulation_patterns.png").is_file()
     assert not list((results / "figures").glob("*.pdf"))
     assert all((results / name).read_bytes() == value for name, value in before.items())
 
@@ -369,7 +370,7 @@ def test_simulation_grid_sweep_matches_single_grids_and_keeps_comparisons_separa
         finally:
             plot.plt.close(figure)
     run_simulation_script("plot_benchmarks.py", "--results-dir", results)
-    assert len(list((results / "figures").glob("*.png"))) == 8
+    assert len(list((results / "figures").glob("*.png"))) == 7
 
 
 if __name__ == "__main__":
