@@ -4,16 +4,11 @@ import pickle
 from pathlib import Path
 import pandas as pd
 import ast
-from itertools import combinations, product
+from itertools import product
 
 # Import from pdm
 from pdm_learn.features import FeaturePair
 from pdm_learn.datasets import DatasetSpec
-from pdm_learn.features import (
-    FeaturePair,
-    FeatureConfig,
-    build_density_features,
-)
 
 from pdm_learn.benchmarking import (
     find_dataset_files,
@@ -28,7 +23,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Benchmarking the performance of PDM against other statistical measurements."
     )
-    parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data")
+    parser.add_argument("--data-dir", type=Path, required=True, help = "Directory containing the five DepMap feature CSV files.")
     parser.add_argument(
         "--output-dir", type=Path, default=PROJECT_ROOT / "runs" / "ppi" / "results"
     )
@@ -43,8 +38,7 @@ def main():
     seed = args.seed
     print("Data loading.....")
     # Built-in cancer complex dataset loading
-    repo_dir = Path(__file__).resolve().parent.parent
-    cancer_complexes_path = repo_dir / "data" / "cancer_complexes_clean.xlsx"
+    cancer_complexes_path = (PROJECT_ROOT / "data" / "cancer_complexes_clean.xlsx")
     cancer_complexes = pd.read_excel(cancer_complexes_path, index_col=0)
     cancer_complexes["Representative Genes (Core Members)"] = (cancer_complexes["Representative Genes (Core Members)"].apply(ast.literal_eval))
 
@@ -67,13 +61,10 @@ def main():
     }
 
     # Pairwise feature spaces
-    matrixNames = list(datasets.keys())
-    matrix_pairs = list(product(matrixNames, repeat = 2))
-
-    pairs = []
-    for i in matrix_pairs:
-        this_pair = FeaturePair(i[0], i[1])
-        pairs.append(this_pair)
+    pairs = [
+        FeaturePair(left, right)
+        for left, right in product(datasets.keys(), repeat=2)
+    ]
 
     print("Data initialized.")
     # Ten independent controls

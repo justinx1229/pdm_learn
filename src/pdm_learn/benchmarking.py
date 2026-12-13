@@ -1,28 +1,19 @@
 ### Positive and negative control generation
 import numpy as np
 import pandas as pd
-from itertools import combinations
 import random
-from collections import defaultdict
 import pickle
 import random
 from pathlib import Path
 import re
+import json
 
 # Import from pdm_learn
-from pdm_learn.features import FeaturePair
 from pdm_learn.pair_features import (
     PairFeatureConfig,
     build_pair_features,
-    build_pair_density_features,
 )
 
-from pdm_learn.datasets import DatasetSpec
-from pdm_learn.features import (
-    FeaturePair,
-    FeatureConfig,
-    build_density_features,
-)
 from pdm_learn.modeling import select_features
 
 # Modelling
@@ -31,12 +22,10 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.svm import SVC
 from xgboost import XGBClassifier
 from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
-from sklearn.metrics import roc_curve, auc
 from sklearn.metrics import (precision_score, recall_score, accuracy_score, 
-                             roc_auc_score, RocCurveDisplay, classification_report)
-from sklearn.model_selection import train_test_split, GridSearchCV, cross_val_score, RandomizedSearchCV
-from sklearn.metrics import f1_score
-from sklearn.metrics import precision_recall_curve, average_precision_score
+                             roc_auc_score, f1_score, precision_recall_curve, 
+                             average_precision_score, roc_curve,)
+
 
 
 # Friendly data loading
@@ -103,10 +92,15 @@ def DownloadAndRenaming(path):
 
     return df
 
-repo_dir = Path(__file__).resolve().parent.parent
-allComplex_path = repo_dir / "data" / "allComplexes.json"
-DepMap_screened_genes_path = repo_dir / "data"/ "DepMap_screened_genes.json"
-cancer_complexes = repo_dir / "data" / "cancer_complexes_clean.xlsx"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+allComplex_path = (
+    PROJECT_ROOT / "data" / "allComplexes.json"
+)
+
+DepMap_screened_genes_path = (
+    PROJECT_ROOT / "data" / "DepMap_screened_genes.json"
+)
 
 def PositiveControlGeneration(cancer_complexes, seed=None):
     """Generate up to five gene pairs per complex, without gene reuse
@@ -143,44 +137,89 @@ def PositiveControlGeneration(cancer_complexes, seed=None):
 # Preparation
 def negativeCtrlPreparation(cancer_complexes):
 
-    # Read in the data
+    # Load reference data
     allComplexes = pd.read_json(allComplex_path)
-    DepMap_screened_genes = pd.read_json(DepMap_screened_genes_path)
 
+    with DepMap_screened_genes_path.open(
+        "r", encoding="utf-8"
+    ) as f:
+        DepMap_screened_genes = json.load(f)
 
-    # Check for presence
-    cancer_genes = cancer_complexes["Representative Genes (Core Members)"].tolist()
-    cancer_genes_flat = [item for genelist in cancer_genes for item in genelist]
-    Not_present_genes = [g for g in DepMap_screened_genes if g not in cancer_genes_flat]
+    if not isinstance(DepMap_screened_genes, list) or not all(
+        isinstance(g, str) for g in DepMap_screened_genes
+    ):
+        raise ValueError("Expected a JSON list of gene names.")
 
-    ## Create pseudo negative gene pool-----
-    allHumanComplexes = allComplexes[allComplexes['Organism'] == 'Human']
-    # Data cleaning
-    def SplittingGenes(str):
-        thatList = str.split(";")
-        return thatList
+    # Collect cancer complex genes
+    cancer_genes = cancer_complexes[
+        "Representative Genes (Core Members)"
+    ].tolist()
 
-    allHumanComplexes["subunits(Gene name)"] = allHumanComplexes["subunits(Gene name)"].apply(SplittingGenes)
-    allGenes = allHumanComplexes["subunits(Gene name)"]
+    cancer_genes_flat = {
+        gene.strip()
+        for genelist in cancer_genes
+        for gene in genelist
+        if gene.strip()
+    }
 
+    # Collect documented human complex genes
+    allHumanComplexes = allComplexes[
+        allComplexes["Organism"] == "Human"
+    ].copy()
 
-    # filter out genes that are documented in the allHumanComplex file
-    allGenes_flatten = [gene for genelistn in allGenes for gene in genelistn]
-    commonGenes = list(set(Not_present_genes) & set(allGenes_flatten))
-    kept_genes = [g for g in Not_present_genes if g not in commonGenes]  
+    allGenes = (
+        allHumanComplexes["subunits(Gene name)"]
+        .dropna()
+        .str.split(";")
+    )
+
+    allGenes_flatten = {
+        gene.strip()
+        for genelist in allGenes
+        for gene in genelist
+        if gene.strip()
+    }
+
+    # Prepare screened gene pool
+    screened_genes = {
+        gene.strip()
+        for gene in DepMap_screened_genes
+        if gene.strip()
+    }
+
+    # Exclude cancer genes and documented complex genes
+    kept_genes = sorted(
+        screened_genes
+        - cancer_genes_flat
+        - allGenes_flatten
+    )
+
+    if len(kept_genes) < 2:
+        raise ValueError(
+            "Insufficient genes for negative control generation."
+        )
+
+    print(
+        f"{len(kept_genes)} genes available "
+        "for negative control generation."
+    )
 
     return kept_genes
 
 
 #### Make pseudo gene pairs to generate negative control
-def NegativeControlGeneration(kept_genes, seed = None):
+def NegativeControlGeneration(kept_genes, seed=None):
+
     rng = random.Random(seed)
+
     kept_genes_copy = kept_genes.copy()
     rng.shuffle(kept_genes_copy)
-    pairs = []
-    for i in range(0, len(kept_genes_copy) - 1, 2):
-        if i+1 < len(kept_genes_copy):
-            pairs.append((kept_genes_copy[i], kept_genes_copy[i+1]))   
+
+    pairs = [
+        (kept_genes_copy[i], kept_genes_copy[i + 1])
+        for i in range(0, len(kept_genes_copy) - 1, 2)
+    ]
+
     return pairs
 
 ### Make ten independent positive and negative controls
@@ -562,8 +601,8 @@ def LOCO_benchmark(cancer_complexes, Ten_positive_controls, Ten_negative_control
     
     all_complexes = list(set(cancer_complexes["Complex Name"]))
     # All performance with ten fold positive and negatives
-    for complex in all_complexes:
-        print(f'It is the turn for {complex}')
+    for complex_name in all_complexes:
+        print(f'It is the turn for {complex_name}')
 
         ten_model_performance = {}
 
@@ -584,7 +623,7 @@ def LOCO_benchmark(cancer_complexes, Ten_positive_controls, Ten_negative_control
             )
 
             demo_train, demo_test = QuantificationAPreparation(
-                complex,
+                complex_name,
                 positive_df,
                 negative_df,
                 datasets=datasets,
@@ -613,12 +652,12 @@ def LOCO_benchmark(cancer_complexes, Ten_positive_controls, Ten_negative_control
                     compute_pr_curve=True,
                 )
 
-        safe_name = re.sub(r"[^A-Za-z0-9_-]", "", complex.replace(" ", "_"))
+        safe_name = re.sub(r"[^A-Za-z0-9_-]", "", complex_name.replace(" ", "_"))
         output_path = output_dir / f"{safe_name}_allPerformance.pkl"
         with output_path.open("wb") as f:
             pickle.dump(ten_model_performance, f)
 
        
-        print(f"Saved results for {complex}")
+        print(f"Saved results for {complex_name}")
 
 
