@@ -1,31 +1,36 @@
 ### Positive and negative control generation
-import numpy as np
-import pandas as pd
-import random
+import json
 import pickle
 import random
-from pathlib import Path
 import re
-import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
+
+# Modelling
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (
+    accuracy_score,
+    average_precision_score,
+    f1_score,
+    precision_recall_curve,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+    roc_curve,
+)
+from sklearn.svm import SVC
+from xgboost import XGBClassifier
+
+from pdm_learn.modeling import select_features
 
 # Import from pdm_learn
 from pdm_learn.pair_features import (
     PairFeatureConfig,
     build_pair_features,
 )
-
-from pdm_learn.modeling import select_features
-
-# Modelling
-from sklearn.metrics import roc_auc_score
-from sklearn.linear_model import LogisticRegression
-from sklearn.svm import SVC
-from xgboost import XGBClassifier
-from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
-from sklearn.metrics import (precision_score, recall_score, accuracy_score, 
-                             roc_auc_score, f1_score, precision_recall_curve, 
-                             average_precision_score, roc_curve,)
-
 
 
 # Friendly data loading
@@ -39,8 +44,16 @@ def find_dataset_files(data_dir):
         "Gene_expression": ("expression",),
         "shRNA": ("shrna",),
         "CRISPR": ("crispr",),
-        "Gene_mutation": ("mutation",),
-        "copy_number": ("copy_number", "copynumber",),
+        "Gene_mutation": (
+            "mutation",
+            "mt",
+            ),
+        "copy_number": (
+            "copy_number", 
+            "copynumber",
+            "CN",
+            "cn",
+            ),
     }
 
     files = [
@@ -159,7 +172,7 @@ def negativeCtrlPreparation(cancer_complexes):
         gene.strip()
         for genelist in cancer_genes
         for gene in genelist
-        if gene.strip()
+        if gene.strip() # Potential error causing point.
     }
 
     # Collect documented human complex genes
@@ -247,7 +260,7 @@ def TenControls(cancer_complexes, seed = None):
 
 ### Make the controls from dictionary to df
 
-def convert2genePairDF(control_dict, controlType = ["positive", "negative"]):
+def convert2genePairDF(control_dict, controlType):
 
     if isinstance(control_dict, pd.DataFrame):
         genePairDF = control_dict.copy()
@@ -375,9 +388,11 @@ def QuantificationAPreparation(held_out_complex, pos_df, neg_df,
 
     # Split the training and testing
     train_pos_genePairs, test_pos_genePairs = trainingAtesting_splitting(held_out_complex, pos_df)
-    train_neg_genePairs, test_neg_genePairs = chooseNegativesAccordingly(neg_df, len(train_pos_genePairs), 
+    train_neg_genePairs, test_neg_genePairs = chooseNegativesAccordingly(neg_df, 
+                                                                         len(train_pos_genePairs), 
                                                                          len(test_pos_genePairs), 
-                                                                         fold = pVn, pos_df = pos_df)
+                                                                         fold = pVn, 
+                                                                         pos_df = pos_df)
 
     training_set = pd.concat(
         [
@@ -400,6 +415,14 @@ def QuantificationAPreparation(held_out_complex, pos_df, neg_df,
     #display(testing_set)
 
     #print(f"There are {len(training_set)} training and there are {len(testing_set)} testing.")
+
+    training_set = training_set[
+        ["Gene1", "Gene2", "label"]
+    ].copy()
+
+    testing_set = testing_set[
+        ["Gene1", "Gene2", "label"]
+    ].copy()
 
     # Use the calculate all feature table in one function
 
@@ -474,7 +497,8 @@ def dataPreparationAfeatureSelection(
         or column not in test_table.columns
     ]
     if missing_columns:
-        raise ValueError(f"Missing feature columns: {missing_columns} in either training or testing.")
+        raise ValueError(f"Missing feature columns: {missing_columns} " 
+                         "in either training or testing.")
 
     X_train = train_table[feature_columns].to_numpy(dtype=float)
     X_test = test_table[feature_columns].to_numpy(dtype=float)
@@ -518,7 +542,10 @@ def modelFitting(X_train, y_train, X_test, y_test,
     models = {
         'Random Forest': RandomForestClassifier(random_state=random_state),
         'Gradient Boosting': GradientBoostingClassifier(random_state=random_state),
-        'XGBoosting': XGBClassifier(eval_metric='logloss', use_label_encoder=False, random_state = random_state),
+        'XGBoosting': XGBClassifier(
+            eval_metric='logloss', 
+            use_label_encoder=False, 
+            random_state = random_state),
         'Logistic Regression': LogisticRegression(max_iter=1000, random_state=random_state),
         'Support Vector Machine': SVC(probability=True, random_state=random_state)
     }
