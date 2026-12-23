@@ -4,6 +4,7 @@ import pickle
 import random
 import re
 from pathlib import Path
+from importlib.resources import files
 
 import numpy as np
 import pandas as pd
@@ -105,14 +106,13 @@ def DownloadAndRenaming(path):
 
     return df
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-allComplex_path = (
-    PROJECT_ROOT / "data" / "allComplexes.json"
-)
+DATA_DIR = files("pdm_learn").joinpath("built_in_data")
 
-DepMap_screened_genes_path = (
-    PROJECT_ROOT / "data" / "DepMap_screened_genes.json"
+allComplex_path = DATA_DIR.joinpath("allComplexes.json")
+
+DepMap_screened_genes_path = DATA_DIR.joinpath(
+    "DepMap_screened_genes.json"
 )
 
 def PositiveControlGeneration(cancer_complexes, seed=None):
@@ -222,6 +222,8 @@ def negativeCtrlPreparation(cancer_complexes):
 
 #### Make pseudo gene pairs to generate negative control
 def NegativeControlGeneration(kept_genes, seed=None):
+    '''Generate pseudo-negative PPI
+    pairs. DO NOT use it independently'''
 
     rng = random.Random(seed)
 
@@ -237,6 +239,10 @@ def NegativeControlGeneration(kept_genes, seed=None):
 
 ### Make ten independent positive and negative controls
 def TenControls(cancer_complexes, seed = None):
+    '''Generate ten trials of 
+    randomly selected positive and 
+    pseudo-negative PPI pairs
+    '''
     # Generate let's say 10 positive controls
     positive_controls = {}
     negative_controls = {}
